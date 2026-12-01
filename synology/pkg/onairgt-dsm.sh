@@ -1,7 +1,7 @@
 #!/bin/sh
 # OnAir GT DVB driver loader for Synology DSM / Xpenology (EXPERIMENTAL).
 #
-# usage: onairgt-dsm.sh start|stop|restart|status|nodes|ready
+# usage: onairgt-dsm.sh start|stop|restart|status|nodes|ready|frontend
 #   start    load DSM-provided dependencies, then the bundled modules in
 #            modules.load order, and make sure /dev/dvb nodes exist
 #   stop     unload the bundled modules (reverse order)
@@ -80,6 +80,14 @@ ready() {
 	dir="/dev/$(dirname "$node")"
 	[ -c "/dev/$node" ] && [ -c "$dir/demux0" ] &&
 	[ -c "$dir/dvr0" ] && [ -c "$dir/net0" ]
+}
+
+frontend() {
+	f=$(onair_frontend) || return 1
+	node=$(sed -n 's/^DEVNAME=//p' "$f/uevent")
+	case "$node" in dvb/adapter*/frontend*) ;; *) return 1 ;; esac
+	[ -c "/dev/$node" ] || return 1
+	printf '/dev/%s\n' "$node"
 }
 
 nodes() {
@@ -162,5 +170,6 @@ restart) stop && start ;;
 status) status ;;
 nodes) nodes ;;
 ready) ready ;;
-*) echo "usage: $0 start|stop|restart|status|nodes|ready" >&2; exit 1 ;;
+frontend) frontend ;;
+*) echo "usage: $0 start|stop|restart|status|nodes|ready|frontend" >&2; exit 1 ;;
 esac

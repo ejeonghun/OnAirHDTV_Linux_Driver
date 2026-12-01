@@ -3,5 +3,5 @@ Description=Check OnAir GT in DSM VM
 After=pve-guests.service
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/onairgt-recover.py --vmid 100 --slot usb0 --container wiserain-tvheadend-1 --ensure
+ExecStart=/usr/local/sbin/onairgt-reconnect.sh --ensure
 TimeoutStartSec=900

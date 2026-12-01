@@ -338,56 +338,109 @@ logical disconnect. The loader fails if the live frontend/nodes are
 absent or a module cannot be unloaded. Install the entire matching bundle,
 not just the bridge module. The DSM 4.4 framework is not patched.
 
-### Host-side recovery
+### Host-side recovery & DSM Container Manager automation
 
-QGA must support guest-exec as root; PVE must support live USB hotplug
-(machine version, OS type and hotplug setting). The helper supports exactly
-one 11ba:1101 and its VID:PID USB slot, not a PVE resource mapping.
-Run on the PVE node hosting the VM while no recordings are needed.
-Disable the previous custom DSM boot/TVHeadend restart task to avoid races;
-the installed rc.d loader may remain. Ensure DSM has finished booting and
-the updated bundle is installed.
+When passing a USB device through with `qm set <VMID> --usb0 ...`, Proxmox's
+kernel still enumerates `11ba:1101` on the host while QEMU claims its interfaces
+via `usbfs`. That is normal for USB device passthrough (unlike PCIe controller
+passthrough).
 
-    sudo python3 synology/proxmox/onairgt-recover.py --vmid 100 --slot usb0 --container wiserain-tvheadend-1 --ensure
+Requirements:
+- QEMU Guest Agent (QGA) running in DSM with `guest-exec` enabled as root.
+- Proxmox live USB hotplug support (machine type, OS type, hotplug enabled).
+- Exactly one `11ba:1101` tuner on the PVE host (`--slot auto` matches
+  `host=11ba:1101`, `host=<bus-port>`, or `mapping=<id>`).
 
---ensure does not reset a ready frontend. It attempts recovery at most once
-per guest boot (host reboot clears /run markers). Use --recover for explicit
-manual recovery, which interrupts viewing/recording. It stops the selected
-container and unloads modules via QGA, removes the exact slot via qm set,
-checks guest USB removal, issues USBDEVFS_RESET on the host, restores
-the original USB mapping, and starts the guest loader and container.
-It aborts on QGA failure or a host-bound USB interface; it never forces
-the NAS off or unbinds a host USB controller. If the host's own DVB driver
-claims the tuner, prevent that specific driver from binding or release it
-safely while the VM is stopped before retrying; do not blacklist all USB.
+#### 1. On Synology DSM (Container Manager helper)
 
-USBDEVFS_RESET is a bus reset, not a VBUS power cycle. If only physical
-unplug restores the tuner, use a verified per-port power-switching hub.
-Confirm with uhubctl that the port really cuts VBUS and affects no other
-devices. For a tuner physically at host 3-1, for example:
+Updated bundles install `onairgt-dsm-container.sh` alongside `onairgt-dsm.sh`
+in `/usr/local/onairgt/`. If upgrading an existing install, copy
+`synology/pkg/onairgt-dsm-container.sh` (and updated `onairgt-dsm.sh`) to
+`/usr/local/onairgt/` with `chmod 755`.
 
-    sudo python3 synology/proxmox/onairgt-recover.py --vmid 100 --slot usb0 --container wiserain-tvheadend-1 --recover --power-cycle 3 1
+You can run it directly or via a DSM Task Scheduler boot-up script:
 
-Do NOT cycle storage ports or ganged hubs. Some hubs disconnect data
-without cutting VBUS. Never force uhubctl on unsupported hubs.
+```sh
+sudo /usr/local/onairgt/onairgt-dsm-container.sh start
+```
 
-If hotplug is pending or rollback uncertain, inspect qm config 100
---current 1 and qm pending 100, and restore the logged original usb0
-value. A timeout may leave a PVE/QGA command running: diagnose first.
-Do not run concurrently with VM migration, backup or other configuration
-changes. A failed recovery can leave TVHeadend stopped. The script assumes
-the dedicated tuner is adapter0 in the TVHeadend container.
+It loads the OnAir GT driver, waits for `/dev/dvb/adapterN/frontend0`, waits
+for Container Manager (Docker), auto-detects containers mounting `/dev/dvb`
+(or uses `DVB_CONTAINERS` in `/usr/local/onairgt/onairgt.conf`), starts stopped
+containers, and restarts already-running containers if `/dev/dvb` inside the
+container is missing or stale.
 
-### Optional boot automation
+#### 2. On Proxmox VE (manual `.sh` reconnect and VM hookscript)
 
-After manually validating the helper, install it as
-/usr/local/sbin/onairgt-recover.py (mode 0755) and the example systemd
-service/timer into /etc/systemd/system, edit VM ID/slot/container as needed,
-then run systemctl daemon-reload and systemctl enable --now
-onairgt-recover.timer on the host. The timer checks every five minutes,
-does not reset a ready tuner, and permits only one automatic reset
-attempt per guest boot. It does not automatically power cycle or
-force-stop a hung NAS. Logs: journalctl -u onairgt-recover.service -b.
+Install the Proxmox scripts on the PVE node hosting the DSM VM:
+
+```sh
+sudo install -m 755 synology/proxmox/onairgt-recover.py /usr/local/sbin/onairgt-recover.py
+sudo install -m 755 synology/proxmox/onairgt-reconnect.sh /usr/local/sbin/onairgt-reconnect.sh
+sudo install -m 644 synology/proxmox/onairgt-proxmox.conf.example /etc/default/onairgt-proxmox
+sudo install -m 755 synology/proxmox/onairgt-hookscript.sh /var/lib/vz/snippets/onairgt-hookscript.sh
+```
+
+Edit `/etc/default/onairgt-proxmox` (`VMID`, `USB_SLOT=auto`, `CONTAINERS=""` for
+auto-detection, `RESET_MODE=auto`, `HOOK_MODE=ensure`).
+
+To force a full USB physical-like reconnect, driver reload, and Container Manager
+startup/check at any time:
+
+```sh
+sudo /usr/local/sbin/onairgt-reconnect.sh
+```
+
+To run automatically whenever the DSM VM boots or is restarted after a freeze:
+
+```sh
+sudo qm set 100 --hookscript local:snippets/onairgt-hookscript.sh
+```
+
+On `post-start`, the hookscript launches `onairgt-reconnect.sh --vmid <VMID> --ensure`
+asynchronously via `systemd-run --no-block` so `qm start` does not block while
+DSM boots. It waits for QGA, checks `/dev/dvb` and Container Manager, attempts a
+normal guest driver start if modules are unloaded, and performs a hot-unplug ->
+tiered USB reset -> reattach -> driver & container start if the tuner is wedged.
+
+#### Reset modes and safety
+
+`--reset-mode auto` (default) chooses the strongest safe reconnect without
+affecting other USB devices:
+1. If `uhubctl` is installed and explicitly confirms per-port power switching
+   (`ppps`) with no unconfirmed sibling devices on the same hub, runs a 5-second
+   VBUS power cycle (`uhubctl ... -a cycle -d 5`).
+2. Otherwise uses Linux sysfs port disable (`/sys/bus/usb/devices/<port>/port/disable`
+   `1` -> 3s -> `0`), which cuts hub port link/power state on supported ports.
+3. Falls back to sysfs `authorized` (`0` -> 2s -> `1`) and `USBDEVFS_RESET`.
+
+To force explicit `uhubctl` VBUS cycling on a verified per-port power-switching
+port (for example host `3-1`):
+
+```sh
+sudo /usr/local/sbin/onairgt-reconnect.sh --recover --power-cycle 3 1
+```
+
+Do NOT force `uhubctl` on storage ports or ganged hubs. A failed recovery or
+host-bound DVB driver aborts safely and rolls back the `qm` USB slot if
+detached. Inspect `qm config <VMID> --current 1` and `qm pending <VMID>` if a
+timeout occurs.
+
+#### Optional periodic timer & logs
+
+Install `synology/proxmox/onairgt-recover.service` and
+`synology/proxmox/onairgt-recover.timer` into `/etc/systemd/system/`, then run:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now onairgt-recover.timer
+```
+
+`--ensure` permits at most one automatic USB reset per guest boot (`/run`
+markers clear on host reboot and stale markers from older boots are pruned).
+Logs:
+- Boot hookscript job: `journalctl -u onairgt-boot-100` (or `/var/log/onairgt-hook-100.log` if `systemd-run` is unavailable)
+- Periodic timer: `journalctl -u onairgt-recover.service -b`
 
 Before forcing a hung VM off, capture PVE console, host journal and guest
 kernel logs (configure remote syslog or serial console beforehand). A

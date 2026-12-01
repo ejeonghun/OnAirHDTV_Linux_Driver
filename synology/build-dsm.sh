@@ -321,7 +321,8 @@ order="$order dvb-usb-onairgt"
 	echo "# bundled modules, insmod in this order"
 	for m in $order; do echo "ko $m"; done
 } > "$P/modules.load"
-cp "$HERE"/pkg/install-dsm.sh "$HERE"/pkg/uninstall-dsm.sh "$HERE"/pkg/onairgt-dsm.sh "$P/"
+cp "$HERE"/pkg/install-dsm.sh "$HERE"/pkg/uninstall-dsm.sh "$HERE"/pkg/onairgt-dsm.sh \
+   "$HERE"/pkg/onairgt-dsm-container.sh "$P/"
 chmod 755 "$P"/*.sh
 if COMMIT=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null); then
 	git -C "$REPO" diff --quiet HEAD -- onairgt.c || COMMIT=$COMMIT-dirty

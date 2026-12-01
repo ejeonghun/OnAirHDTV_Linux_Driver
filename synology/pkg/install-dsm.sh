@@ -64,11 +64,14 @@ fi
 mkdir -p "$PREFIX/firmware"
 cp -R "$SRC/modules" "$SRC/fallback" "$SRC/modules.load" "$SRC/BUILDINFO" \
       "$SRC/onairgt-dsm.sh" "$SRC/uninstall-dsm.sh" "$PREFIX/"
+[ -f "$SRC/onairgt-dsm-container.sh" ] && cp "$SRC/onairgt-dsm-container.sh" "$PREFIX/"
 [ -f "$PREFIX/onairgt.conf" ] || cat > "$PREFIX/onairgt.conf" <<'EOF'
 # options passed to insmod dvb-usb-onairgt, e.g. "xfer=1" for bulk transfer
 ONAIRGT_OPTS=""
 # permissions of /dev/dvb/adapterN/* (0666 lets TVHeadend's user open them)
 DVB_MODE=0666
+# optional explicit Container Manager container names (default: auto-detect /dev/dvb)
+# DVB_CONTAINERS=""
 EOF
 chmod 755 "$PREFIX"/*.sh
 
@@ -107,5 +110,6 @@ Installed to $PREFIX.
 Boot-time loading (DSM 7): Control Panel > Task Scheduler > Create >
   Triggered Task > User-defined script, User: root, Event: Boot-up,
   Run command:  $PREFIX/onairgt-dsm.sh start
+  (Or with Container Manager: $PREFIX/onairgt-dsm-container.sh start)
 Status: $PREFIX/onairgt-dsm.sh status      Remove: $PREFIX/uninstall-dsm.sh
 EOF

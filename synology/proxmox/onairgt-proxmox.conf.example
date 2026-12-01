@@ -1,0 +1,35 @@
+# Configuration for /usr/local/sbin/onairgt-reconnect.sh and onairgt-hookscript.sh
+# Install on Proxmox VE host as: /etc/default/onairgt-proxmox
+
+# Synology DSM VM ID
+VMID=100
+
+# Proxmox USB passthrough slot: "auto" (detects 11ba:1101 / port / mapping) or usb0..usb13
+USB_SLOT=auto
+
+# Synology Container Manager container names (comma or space separated).
+# Leave empty to auto-detect containers mounting /dev/dvb.
+CONTAINERS=""
+
+# USB physical-like reconnect mode:
+#   auto        - safe uhubctl VBUS power cycle (if PPPS verified), else sysfs port/disable,
+#                 else authorized 0/1 + USBDEVFS_RESET
+#   power-cycle - require uhubctl VBUS cycle
+#   kernel      - sysfs port/disable or authorized 0/1 + USBDEVFS_RESET
+#   soft        - USBDEVFS_RESET only
+RESET_MODE=auto
+
+# Optional explicit uhubctl hub and port (overrides auto detection when both are set)
+POWER_CYCLE_HUB=""
+POWER_CYCLE_PORT=""
+
+# Seconds to wait for QEMU Guest Agent and Synology Container Manager (Docker)
+WAIT_QGA=180
+WAIT_DOCKER=120
+
+# Hookscript mode on VM post-start: "ensure" (reset only if wedged) or "recover" (always reconnect)
+HOOK_MODE=ensure
+
+# Path to recovery engine and guest container helper
+RECOVER_SCRIPT=/usr/local/sbin/onairgt-recover.py
+DSM_CONTAINER_SCRIPT=/usr/local/onairgt/onairgt-dsm-container.sh
